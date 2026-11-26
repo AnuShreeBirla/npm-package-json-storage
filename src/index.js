@@ -13,11 +13,14 @@ export class StoreError extends Error {
 }
 
 /** Create a new JSON store or open an existing store with the same schema. */
-export async function createStore({ file, fields } = {}) {
+export async function createStore({ file, fields, maxRecords } = {}) {
   if (typeof file !== 'string' || file.trim() === '') {
     throw new StoreError('"file" must be a non-empty path.');
   }
   validateFields(fields);
+  if (maxRecords !== undefined && (!Number.isInteger(maxRecords) || maxRecords < 1)) {
+    throw new StoreError('"maxRecords" must be a positive integer when provided.');
+  }
 
   const schema = { fields: { ...fields } };
   await mkdir(dirname(file), { recursive: true });
@@ -26,6 +29,10 @@ export async function createStore({ file, fields } = {}) {
     const existing = parseState(await readFile(file, 'utf8'));
     if (!sameSchema(existing.schema, schema)) {
       throw new StoreError(`The store at "${file}" was created with a different schema.`);
+    }
+    if (maxRecords !== undefined && existing.records.length > maxRecords) {
+      existing.records.splice(0, existing.records.length - maxRecords);
+      await saveState(file, existing);
     }
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
@@ -50,6 +57,9 @@ export async function createStore({ file, fields } = {}) {
         const timestamp = new Date().toISOString();
         const row = { id: randomUUID(), ...values, createdAt: timestamp, updatedAt: timestamp };
         state.records.push(row);
+        if (maxRecords !== undefined && state.records.length > maxRecords) {
+          state.records.splice(0, state.records.length - maxRecords);
+        }
         await saveState(file, state);
         return { ...row };
       });
