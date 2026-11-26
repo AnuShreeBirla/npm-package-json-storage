@@ -58,6 +58,31 @@ export async function createStore({ file, fields } = {}) {
     async getAll() {
       const state = await loadState(file, schema);
       return state.records.map((row) => ({ ...row }));
+    },
+
+    async getById(id) {
+      const state = await loadState(file, schema);
+      const row = state.records.find((item) => item.id === id);
+      return row ? { ...row } : null;
+    },
+
+    async update(id, changes) {
+      validateChanges(changes, fields);
+      return serialize(async () => {
+        const state = await loadState(file, schema);
+        const index = state.records.findIndex((row) => row.id === id);
+        if (index === -1) return null;
+        const row = {
+          ...state.records[index],
+          ...changes,
+          id,
+          createdAt: state.records[index].createdAt,
+          updatedAt: new Date().toISOString()
+        };
+        state.records[index] = row;
+        await saveState(file, state);
+        return { ...row };
+      });
     }
   };
 }
@@ -104,6 +129,19 @@ function validateRecord(values, fields) {
   }
   for (const name of Object.keys(values)) {
     if (!Object.hasOwn(fields, name)) throw new StoreError(`Unknown field "${name}".`);
+  }
+}
+
+function validateChanges(changes, fields) {
+  if (!changes || typeof changes !== 'object' || Array.isArray(changes) || Object.keys(changes).length === 0) {
+    throw new StoreError('Updates must contain at least one field.');
+  }
+  for (const [name, value] of Object.entries(changes)) {
+    if (!Object.hasOwn(fields, name)) throw new StoreError(`Unknown field "${name}".`);
+    const type = fields[name];
+    if (typeof value !== type || (type === 'number' && !Number.isFinite(value))) {
+      throw new StoreError(`Field "${name}" must be a ${type}.`);
+    }
   }
 }
 
