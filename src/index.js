@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
@@ -31,7 +32,34 @@ export async function createStore({ file, fields } = {}) {
     await saveState(file, { schema, records: [] });
   }
 
-  return { file, fields: { ...fields } };
+  let queue = Promise.resolve();
+  const serialize = (operation) => {
+    const result = queue.then(operation);
+    queue = result.catch(() => {});
+    return result;
+  };
+
+  return {
+    file,
+    fields: { ...fields },
+
+    async add(values) {
+      validateRecord(values, fields);
+      return serialize(async () => {
+        const state = await loadState(file, schema);
+        const timestamp = new Date().toISOString();
+        const row = { id: randomUUID(), ...values, createdAt: timestamp, updatedAt: timestamp };
+        state.records.push(row);
+        await saveState(file, state);
+        return { ...row };
+      });
+    },
+
+    async getAll() {
+      const state = await loadState(file, schema);
+      return state.records.map((row) => ({ ...row }));
+    }
+  };
 }
 
 function validateFields(fields) {
@@ -62,6 +90,29 @@ function parseState(contents) {
 
 function sameSchema(left, right) {
   return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function validateRecord(values, fields) {
+  if (!values || typeof values !== 'object' || Array.isArray(values)) {
+    throw new StoreError('A row must be an object.');
+  }
+  for (const [name, type] of Object.entries(fields)) {
+    if (!Object.hasOwn(values, name)) throw new StoreError(`Missing field "${name}".`);
+    if (typeof values[name] !== type || (type === 'number' && !Number.isFinite(values[name]))) {
+      throw new StoreError(`Field "${name}" must be a ${type}.`);
+    }
+  }
+  for (const name of Object.keys(values)) {
+    if (!Object.hasOwn(fields, name)) throw new StoreError(`Unknown field "${name}".`);
+  }
+}
+
+async function loadState(file, schema) {
+  const state = parseState(await readFile(file, 'utf8'));
+  if (!sameSchema(state.schema, schema)) {
+    throw new StoreError(`The store at "${file}" was created with a different schema.`);
+  }
+  return state;
 }
 
 async function saveState(file, state) {
