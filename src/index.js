@@ -1,0 +1,77 @@
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+
+const fieldTypes = new Set(['string', 'number', 'boolean']);
+const reservedFields = new Set(['id', 'createdAt', 'updatedAt']);
+
+export class StoreError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'StoreError';
+  }
+}
+
+/** Create a new JSON store or open an existing store with the same schema. */
+export async function createStore({ file, fields } = {}) {
+  if (typeof file !== 'string' || file.trim() === '') {
+    throw new StoreError('"file" must be a non-empty path.');
+  }
+  validateFields(fields);
+
+  const schema = { fields: { ...fields } };
+  await mkdir(dirname(file), { recursive: true });
+
+  try {
+    const existing = parseState(await readFile(file, 'utf8'));
+    if (!sameSchema(existing.schema, schema)) {
+      throw new StoreError(`The store at "${file}" was created with a different schema.`);
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    await saveState(file, { schema, records: [] });
+  }
+
+  return { file, fields: { ...fields } };
+}
+
+function validateFields(fields) {
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields) || Object.keys(fields).length === 0) {
+    throw new StoreError('"fields" must be a non-empty object of names and types.');
+  }
+  for (const [name, type] of Object.entries(fields)) {
+    if (!name.trim()) throw new StoreError('Field names cannot be empty.');
+    if (reservedFields.has(name)) throw new StoreError(`"${name}" is reserved by the store.`);
+    if (!fieldTypes.has(type)) {
+      throw new StoreError(`Field "${name}" must have type string, number, or boolean.`);
+    }
+  }
+}
+
+function parseState(contents) {
+  let state;
+  try {
+    state = JSON.parse(contents);
+  } catch {
+    throw new StoreError('The JSON file is not valid JSON.');
+  }
+  if (!state || !state.schema || !Array.isArray(state.records)) {
+    throw new StoreError('The JSON file does not contain a valid storage structure.');
+  }
+  return state;
+}
+
+function sameSchema(left, right) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+async function saveState(file, state) {
+  const temporaryFile = `${file}.${process.pid}.tmp`;
+  try {
+    await writeFile(temporaryFile, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
+    await rename(temporaryFile, file);
+  } catch (error) {
+    const { unlink } = await import('node:fs/promises');
+    await unlink(temporaryFile).catch(() => {});
+    throw error;
+  }
+}
