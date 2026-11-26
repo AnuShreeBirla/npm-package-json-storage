@@ -83,6 +83,17 @@ export async function createStore({ file, fields } = {}) {
         await saveState(file, state);
         return { ...row };
       });
+    },
+
+    async remove(id) {
+      return serialize(async () => {
+        const state = await loadState(file, schema);
+        const index = state.records.findIndex((row) => row.id === id);
+        if (index === -1) return false;
+        state.records.splice(index, 1);
+        await saveState(file, state);
+        return true;
+      });
     }
   };
 }
